@@ -35,6 +35,7 @@ public class ReverseProxy implements HttpProxy {
   private final HttpClient client;
   private final boolean supportWebSocket;
   private final ForwardedHeadersOptions forwardedHeadersOptions;
+  private final TrustedProxies trustedProxies;
   private OriginRequestProvider originRequestProvider = (pc) -> Future.failedFuture("No origin available");
   private final List<ProxyInterceptorEntry> interceptors = new ArrayList<>();
 
@@ -47,6 +48,10 @@ public class ReverseProxy implements HttpProxy {
     this.client = client;
     this.supportWebSocket = options.getSupportWebSocket();
     this.forwardedHeadersOptions = options.getForwardedHeadersOptions();
+    // Parsed once, so that an invalid entry fails when the proxy is created
+    this.trustedProxies = forwardedHeadersOptions == null
+      ? TrustedProxies.NONE
+      : TrustedProxies.of(forwardedHeadersOptions.getTrustedProxies());
   }
 
   public Cache newCache(CacheOptions options, Vertx vertx) {
@@ -75,7 +80,8 @@ public class ReverseProxy implements HttpProxy {
 
   @Override
   public void handle(HttpServerRequest request) {
-    ProxyRequest proxyRequest = ProxyRequest.reverseProxy(request, forwardedHeadersOptions);
+    request.pause();
+    ProxyRequest proxyRequest = new ProxiedRequest(request, forwardedHeadersOptions, trustedProxies);
 
     // Encoding sanity check
     Boolean chunked = HttpUtils.isChunked(request.headers());

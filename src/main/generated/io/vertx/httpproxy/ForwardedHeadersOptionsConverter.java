@@ -42,6 +42,16 @@ public class ForwardedHeadersOptionsConverter {
             obj.setUseRfc7239((Boolean)member.getValue());
           }
           break;
+        case "trustedProxies":
+          if (member.getValue() instanceof JsonArray) {
+            java.util.ArrayList<java.lang.String> list =  new java.util.ArrayList<>();
+            ((Iterable<Object>)member.getValue()).forEach( item -> {
+              if (item instanceof String)
+                list.add((String)item);
+            });
+            obj.setTrustedProxies(list);
+          }
+          break;
       }
     }
   }
@@ -57,5 +67,10 @@ public class ForwardedHeadersOptionsConverter {
     json.put("forwardHost", obj.isForwardHost());
     json.put("forwardPort", obj.isForwardPort());
     json.put("useRfc7239", obj.isUseRfc7239());
+    if (obj.getTrustedProxies() != null) {
+      JsonArray array = new JsonArray();
+      obj.getTrustedProxies().forEach(item -> array.add(item));
+      json.put("trustedProxies", array);
+    }
   }
 }

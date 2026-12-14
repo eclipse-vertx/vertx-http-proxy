@@ -57,6 +57,18 @@ public class ProxiedRequest implements ProxyRequest {
   private final int forwardedHeadersFlags;
 
   public ProxiedRequest(HttpServerRequest proxiedRequest, ForwardedHeadersOptions forwardedHeadersOptions) {
+    this(proxiedRequest, forwardedHeadersOptions, forwardedHeadersOptions == null
+      ? TrustedProxies.NONE
+      : TrustedProxies.of(forwardedHeadersOptions.getTrustedProxies()));
+  }
+
+  /**
+   * @param trustedProxies the parsed {@link ForwardedHeadersOptions#getTrustedProxies()},
+   *                       so that a proxy parses them once
+   */
+  public ProxiedRequest(HttpServerRequest proxiedRequest,
+                        ForwardedHeadersOptions forwardedHeadersOptions,
+                        TrustedProxies trustedProxies) {
     // Determine content length
     long contentLength = -1L;
     String contentLengthHeader = proxiedRequest.getHeader(CONTENT_LENGTH);
@@ -75,7 +87,6 @@ public class ProxiedRequest implements ProxyRequest {
     this.version = proxiedRequest.version();
     this.body = Body.body(proxiedRequest, contentLength, contentType);
     this.uri = proxiedRequest.uri();
-    this.headers = MultiMap.caseInsensitiveMultiMap().addAll(proxiedRequest.headers());
     this.absoluteURI = proxiedRequest.absoluteURI();
     this.proxiedRequest = proxiedRequest;
     this.context = ((HttpServerRequestInternal) proxiedRequest).context();
@@ -83,6 +94,16 @@ public class ProxiedRequest implements ProxyRequest {
 
     // Convert forwarded headers options to bit flags for efficient checking
     this.forwardedHeadersFlags = buildForwardedHeadersFlags(forwardedHeadersOptions);
+
+    // Leave out the forwarded headers sent by an untrusted peer when copying the headers,
+    // so that neither interceptors nor the origin see spoofed values.
+    boolean untrusted = forwardedHeadersFlags != 0 && !trustedProxies.isTrusted(proxiedRequest.remoteAddress());
+    this.headers = MultiMap.caseInsensitiveMultiMap();
+    proxiedRequest.headers().forEach((name, value) -> {
+      if (!untrusted || !HttpUtils.isForwardedHeader(name)) {
+        headers.add(name, value);
+      }
+    });
   }
 
   private static int buildForwardedHeadersFlags(ForwardedHeadersOptions options) {
@@ -332,14 +353,17 @@ public class ProxiedRequest implements ProxyRequest {
   }
 
   private void addXForwardedProto(HttpClientRequest request) {
-    String proto = proxiedRequest.scheme();
-    if (proto != null) {
-      request.putHeader(X_FORWARDED_PROTO, proto);
+    // Keep the value set by a trusted proxy, e.g. a load balancer terminating TLS
+    if (!request.headers().contains(X_FORWARDED_PROTO)) {
+      String proto = proxiedRequest.scheme();
+      if (proto != null) {
+        request.putHeader(X_FORWARDED_PROTO, proto);
+      }
     }
   }
 
   private void addXForwardedHost(HttpClientRequest request) {
-    // Only add if not already set by setAuthority() logic
+    // Keep the value set by setAuthority() or by a trusted proxy
     if (!request.headers().contains(X_FORWARDED_HOST)) {
       HostAndPort host = proxiedRequest.authority();
       if (host != null) {
@@ -349,9 +373,17 @@ public class ProxiedRequest implements ProxyRequest {
   }
 
   private void addXForwardedPort(HttpClientRequest request) {
-    HostAndPort host = proxiedRequest.authority();
-    if (host != null) {
-      request.putHeader(X_FORWARDED_PORT, String.valueOf(host.port()));
+    // Keep the value set by a trusted proxy
+    if (!request.headers().contains(X_FORWARDED_PORT)) {
+      HostAndPort host = proxiedRequest.authority();
+      if (host != null) {
+        int port = host.port();
+        if (port < 0) {
+          // No port in the request authority: default port of the scheme
+          port = "https".equals(proxiedRequest.scheme()) ? 443 : 80;
+        }
+        request.putHeader(X_FORWARDED_PORT, String.valueOf(port));
+      }
     }
   }
 
