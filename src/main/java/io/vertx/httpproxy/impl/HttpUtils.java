@@ -34,8 +34,38 @@ class HttpUtils {
     .add(TRANSFER_ENCODING, "whatever")
     .add(UPGRADE, "whatever");
 
+  /**
+   * Headers that only a trusted proxy can set.
+   * <p>
+   * Same list as Traefik's {@code XHeadersSet}, plus the RFC 7239 {@code Forwarded} header that this proxy can emit.
+   */
+  private static final MultiMap FORWARDED_HEADERS = MultiMap.caseInsensitiveMultiMap()
+    .add("x-forwarded-for", "whatever")
+    .add("x-forwarded-host", "whatever")
+    .add("x-forwarded-proto", "whatever")
+    .add("x-forwarded-port", "whatever")
+    .add("x-forwarded-scheme", "whatever")
+    .add("x-forwarded-server", "whatever")
+    .add("x-forwarded-uri", "whatever")
+    .add("x-forwarded-method", "whatever")
+    .add("x-forwarded-prefix", "whatever")
+    .add("x-forwarded-tls-client-cert", "whatever")
+    .add("x-forwarded-tls-client-cert-info", "whatever")
+    .add("x-scheme", "whatever")
+    .add("x-real-ip", "whatever")
+    .add("forwarded", "whatever");
+
   static boolean isHopByHopHeader(String name) {
     return HOP_BY_HOP_HEADERS.contains(name);
+  }
+
+  /**
+   * Underscore variants ({@code X_Forwarded_For}) match too: CGI-style backends map them to the same variable.
+   */
+  static boolean isForwardedHeader(String name) {
+    // Called for every header of a request: most of them are ruled out by their first letter
+    char c = name.isEmpty() ? 0 : name.charAt(0);
+    return (c == 'x' || c == 'X' || c == 'f' || c == 'F') && FORWARDED_HEADERS.contains(name.replace('_', '-'));
   }
 
   static Boolean isChunked(MultiMap headers) {

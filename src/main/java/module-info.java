@@ -4,6 +4,7 @@ module io.vertx.httpproxy {
   requires static io.vertx.codegen.api;
   requires static io.vertx.codegen.json;
   requires io.netty.codec.http;
+  requires io.netty.common;
   requires static io.vertx.docgen;
   exports io.vertx.httpproxy;
   exports io.vertx.httpproxy.cache;

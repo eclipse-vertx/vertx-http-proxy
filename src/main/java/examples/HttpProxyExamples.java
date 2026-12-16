@@ -24,6 +24,7 @@ import io.vertx.core.net.SocketAddress;
 import io.vertx.httpproxy.*;
 import io.vertx.httpproxy.cache.CacheOptions;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -243,6 +244,18 @@ public class HttpProxyExamples {
         .setForwardProto(true)
         .setForwardHost(true)
         .setForwardPort(false));  // Don't forward port
+
+    HttpProxy proxy = HttpProxy.reverseProxy(options, proxyClient);
+    proxy.origin(7070, "origin");
+  }
+
+  public void forwardedHeadersTrustedProxies(Vertx vertx,
+                                             HttpClient proxyClient) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        // Trust the load balancers in front of the proxy
+        .setTrustedProxies(List.of("10.0.0.5", "192.168.0.0/24")));
 
     HttpProxy proxy = HttpProxy.reverseProxy(options, proxyClient);
     proxy.origin(7070, "origin");

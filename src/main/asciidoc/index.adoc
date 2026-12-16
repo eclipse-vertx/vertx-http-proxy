@@ -121,7 +121,7 @@ Alternatively, you can use the RFC 7239 standardized `Forwarded` header instead 
 The following headers are supported:
 
 * `X-Forwarded-For` - contains the client IP address.
-When a proxy chain exists, the proxy appends the client IP to preserve the chain.
+When the request comes from a <<_trusted_proxies,trusted proxy>>, the proxy appends the client IP to preserve the chain.
 * `X-Forwarded-Proto` - contains the original request scheme (http or https)
 * `X-Forwarded-Host` - contains the original request host
 * `X-Forwarded-Port` - contains the original request port
@@ -129,6 +129,39 @@ When a proxy chain exists, the proxy appends the client IP to preserve the chain
 
 IMPORTANT: The `X-Forwarded-*` and `Forwarded` headers can be used by origin servers to determine the actual client IP, protocol, and host when behind a reverse proxy.
 This is useful for generating proper URLs, security decisions, and logging.
+
+===== Trusted proxies
+
+A client can forge forwarded headers, e.g. `X-Forwarded-For: 10.0.0.1` to pretend it comes from an internal network.
+So by default, when forwarded headers are enabled, no client is trusted.
+The proxy removes the forwarded headers of the request, then writes its own values.
+
+The removed headers are:
+
+* `Forwarded`
+* `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-Port`
+* `X-Forwarded-Scheme`, `X-Forwarded-Server`, `X-Forwarded-Uri`, `X-Forwarded-Method` and `X-Forwarded-Prefix`
+* `X-Forwarded-Tls-Client-Cert` and `X-Forwarded-Tls-Client-Cert-Info`
+* `X-Scheme` and `X-Real-IP`
+* their underscore variants, such as `X_Forwarded_For`
+
+They are removed before interceptors run.
+
+Behind other proxies, such as load balancers, declare their IP addresses or CIDR ranges as trusted proxies:
+
+[source,java]
+----
+{@link examples.HttpProxyExamples#forwardedHeadersTrustedProxies}
+----
+
+The proxy checks the address of the peer connected to it, never a header value.
+When the peer is a trusted proxy:
+
+* the proxy appends its own value to `X-Forwarded-For` and `Forwarded`, preserving the chain
+* the `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` values sent by the peer are kept
+(e.g. `https` when the load balancer terminates TLS), and only missing values are set
+
+NOTE: When the request authority has no port, `X-Forwarded-Port` is the default port of the scheme: `80` or `443`.
 
 === WebSockets
 

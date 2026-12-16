@@ -14,12 +14,19 @@ import io.vertx.codegen.annotations.DataObject;
 import io.vertx.codegen.json.annotations.JsonGen;
 import io.vertx.core.json.JsonObject;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Options for configuring forwarded headers support in the proxy.
  * <p>
  * These headers are used to preserve information about the original client request when proxying through one or more intermediaries.
  * <p>
  * The proxy can add either {@code X-Forwarded-*} headers (de-facto standard) or the RFC 7239 {@code Forwarded} header.
+ * <p>
+ * Incoming forwarded headers are only trusted when the request comes from a
+ * {@link #setTrustedProxies(List) trusted proxy}. Otherwise, the proxy removes them and writes its own values,
+ * so a client cannot spoof them.
  */
 @DataObject
 @JsonGen(publicConverter = false)
@@ -61,6 +68,7 @@ public class ForwardedHeadersOptions {
   private boolean forwardHost = DEFAULT_FORWARD_HOST;
   private boolean forwardPort = DEFAULT_FORWARD_PORT;
   private boolean useRfc7239 = DEFAULT_USE_RFC7239;
+  private List<String> trustedProxies = new ArrayList<>();
 
   /**
    * Default constructor.
@@ -80,6 +88,7 @@ public class ForwardedHeadersOptions {
     this.forwardHost = other.isForwardHost();
     this.forwardPort = other.isForwardPort();
     this.useRfc7239 = other.isUseRfc7239();
+    this.trustedProxies = new ArrayList<>(other.getTrustedProxies());
   }
 
   /**
@@ -213,6 +222,36 @@ public class ForwardedHeadersOptions {
    */
   public ForwardedHeadersOptions setUseRfc7239(boolean useRfc7239) {
     this.useRfc7239 = useRfc7239;
+    return this;
+  }
+
+  /**
+   * @return the IP addresses or CIDR ranges of the proxies whose forwarded headers are trusted
+   */
+  public List<String> getTrustedProxies() {
+    return trustedProxies;
+  }
+
+  /**
+   * Set the proxies whose forwarded headers are trusted, as IP addresses ({@code 10.0.0.5}, {@code ::1})
+   * or CIDR ranges ({@code 10.0.0.0/8}, {@code fd00::/8}).
+   * <p>
+   * The check uses the address of the peer connected to the proxy, never a header value.
+   * <ul>
+   *   <li>When the peer is trusted, its {@code X-Forwarded-*} and {@code Forwarded} headers are kept:
+   *   the proxy appends its own values to {@code X-Forwarded-For} and {@code Forwarded}, and only sets the
+   *   missing {@code X-Forwarded-Proto}, {@code X-Forwarded-Host} and {@code X-Forwarded-Port} values.</li>
+   *   <li>Otherwise, these headers are removed before interceptors run, and the proxy writes its own values.</li>
+   * </ul>
+   * The list is empty by default: no peer is trusted.
+   * <p>
+   * Has no effect when {@link #isEnabled()} is {@code false}.
+   *
+   * @param trustedProxies the trusted IP addresses or CIDR ranges
+   * @return a reference to this, so the API can be used fluently
+   */
+  public ForwardedHeadersOptions setTrustedProxies(List<String> trustedProxies) {
+    this.trustedProxies = trustedProxies == null ? new ArrayList<>() : new ArrayList<>(trustedProxies);
     return this;
   }
 

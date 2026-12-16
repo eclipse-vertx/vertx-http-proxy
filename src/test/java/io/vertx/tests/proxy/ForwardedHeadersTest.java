@@ -12,9 +12,11 @@ package io.vertx.tests.proxy;
 
 import io.vertx.core.Handler;
 import io.vertx.core.http.*;
+import io.vertx.core.net.HostAndPort;
 import io.vertx.core.net.PemKeyCertOptions;
 import io.vertx.core.net.SocketAddress;
 import io.vertx.httpproxy.ForwardedHeadersOptions;
+import io.vertx.httpproxy.HttpProxy;
 import io.vertx.httpproxy.ProxyOptions;
 import io.vertx.junit5.Checkpoint;
 import io.vertx.junit5.VertxTestContext;
@@ -27,6 +29,9 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class ForwardedHeadersTest extends TestBase {
+
+  // The test client connects to "localhost", which can resolve to IPv4 or IPv6
+  private static final List<String> LOCALHOST = List.of("127.0.0.1", "::1");
 
   private HttpClient client;
 
@@ -156,6 +161,7 @@ public class ForwardedHeadersTest extends TestBase {
     ProxyOptions options = new ProxyOptions()
       .setForwardedHeadersOptions(new ForwardedHeadersOptions()
         .setEnabled(true)
+        .setTrustedProxies(LOCALHOST)
         .setForwardFor(true)
       );
 
@@ -202,6 +208,7 @@ public class ForwardedHeadersTest extends TestBase {
     ProxyOptions options = new ProxyOptions()
       .setForwardedHeadersOptions(new ForwardedHeadersOptions()
         .setEnabled(true)
+        .setTrustedProxies(LOCALHOST)
         .setUseRfc7239(true)
         .setForwardFor(true)
         .setForwardProto(true)
@@ -280,6 +287,238 @@ public class ForwardedHeadersTest extends TestBase {
       assertNull(req.getHeader("X-Forwarded-For"));
       assertNull(req.getHeader("X-Forwarded-Proto"));
     });
+  }
+
+  @Test
+  public void testSpoofedXForwardedForFromUntrustedPeerIsReplaced(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setForwardFor(true)
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("X-Forwarded-For", "10.0.0.1");
+    }, req -> {
+      String xForwardedFor = req.getHeader("X-Forwarded-For");
+      assertNotNull(xForwardedFor);
+      assertFalse(xForwardedFor.contains("10.0.0.1"), xForwardedFor);
+      assertFalse(xForwardedFor.contains(","), "a single value is expected: " + xForwardedFor);
+      assertIsLoopback(xForwardedFor);
+    });
+  }
+
+  @Test
+  public void testAllForwardedHeadersFromUntrustedPeerAreRemoved(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setForwardFor(true)
+        .setForwardProto(true)
+        .setForwardHost(true)
+        .setForwardPort(true)
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("X-Forwarded-For", "10.0.0.1");
+      req.putHeader("X-Forwarded-Proto", "https");
+      req.putHeader("X-Forwarded-Host", "evil.example.com");
+      req.putHeader("X-Forwarded-Port", "443");
+      req.putHeader("Forwarded", "for=10.0.0.1;proto=https");
+    }, req -> {
+      assertIsLoopback(req.getHeader("X-Forwarded-For"));
+      assertEquals("http", req.getHeader("X-Forwarded-Proto"));
+      assertEquals("localhost", req.getHeader("X-Forwarded-Host"));
+      assertEquals("8080", req.getHeader("X-Forwarded-Port"));
+      assertNull(req.getHeader("Forwarded"));
+    });
+  }
+
+  @Test
+  public void testSpoofedRfc7239ForwardedFromUntrustedPeerIsReplaced(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setUseRfc7239(true)
+        .setForwardFor(true)
+        .setForwardProto(true)
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("Forwarded", "for=10.0.0.1;proto=https");
+      req.putHeader("X-Forwarded-For", "10.0.0.1");
+    }, req -> {
+      String forwarded = req.getHeader("Forwarded");
+      assertNotNull(forwarded);
+      assertFalse(forwarded.contains("10.0.0.1"), forwarded);
+      assertFalse(forwarded.contains(","), "a single element is expected: " + forwarded);
+      assertTrue(forwarded.contains("proto=http"), forwarded);
+      assertNull(req.getHeader("X-Forwarded-For"));
+    });
+  }
+
+  @Test
+  public void testPeerOutsideTrustedRangeIsNotTrusted(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setForwardFor(true)
+        .setTrustedProxies(List.of("10.0.0.0/8", "fd00::/8"))
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("X-Forwarded-For", "192.168.1.100");
+    }, req -> {
+      String xForwardedFor = req.getHeader("X-Forwarded-For");
+      assertFalse(xForwardedFor.contains("192.168.1.100"), xForwardedFor);
+      assertIsLoopback(xForwardedFor);
+    });
+  }
+
+  @Test
+  public void testPeerInTrustedCidrKeepsTheChain(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setForwardFor(true)
+        .setForwardHost(true)
+        .setTrustedProxies(List.of("127.0.0.0/8", "::1/128"))
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("X-Forwarded-For", "198.51.100.4");
+      req.putHeader("X-Forwarded-Host", "www.example.com");
+    }, req -> {
+      List<String> parts = List.of(req.getHeader("X-Forwarded-For").split(",\\s*"));
+      assertEquals(2, parts.size());
+      assertEquals("198.51.100.4", parts.get(0));
+      assertIsLoopback(parts.get(1));
+      // The host announced by a trusted proxy is kept
+      assertEquals("www.example.com", req.getHeader("X-Forwarded-Host"));
+    });
+  }
+
+  @Test
+  public void testTrustedPeerProtoHostAndPortAreKept(VertxTestContext ctx) {
+    // Like Traefik: values sent by a trusted proxy, e.g. a load balancer terminating TLS, are kept
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setTrustedProxies(LOCALHOST)
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("X-Forwarded-Proto", "https");
+      req.putHeader("X-Forwarded-Host", "www.example.com");
+      req.putHeader("X-Forwarded-Port", "443");
+    }, req -> {
+      assertEquals("https", req.getHeader("X-Forwarded-Proto"));
+      assertEquals("www.example.com", req.getHeader("X-Forwarded-Host"));
+      assertEquals("443", req.getHeader("X-Forwarded-Port"));
+    });
+  }
+
+  @Test
+  public void testTrustedPeerMissingHeadersAreFilledIn(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setTrustedProxies(LOCALHOST)
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("X-Forwarded-Proto", "https");
+    }, req -> {
+      assertEquals("https", req.getHeader("X-Forwarded-Proto"));
+      assertEquals("localhost", req.getHeader("X-Forwarded-Host"));
+      assertEquals("8080", req.getHeader("X-Forwarded-Port"));
+    });
+  }
+
+  @Test
+  public void testOtherForwardedHeadersAndUnderscoreVariantsFromUntrustedPeerAreRemoved(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setForwardFor(true)
+        .setForwardProto(false)
+        .setForwardHost(false)
+        .setForwardPort(false)
+      );
+
+    List<String> spoofed = List.of(
+      "X-Real-IP", "X-Forwarded-Server", "X-Forwarded-Uri", "X-Forwarded-Method", "X-Forwarded-Prefix",
+      "X-Forwarded-Scheme", "X-Scheme", "X-Forwarded-Tls-Client-Cert", "X-Forwarded-Tls-Client-Cert-Info",
+      "X_Forwarded_For", "x_forwarded_host", "X_Real_IP",
+      // Not managed by the proxy when disabled, but still removed from an untrusted peer
+      "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Port");
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      spoofed.forEach(name -> req.putHeader(name, "spoofed"));
+      req.putHeader("X-Custom", "kept");
+    }, req -> {
+      for (String name : spoofed) {
+        assertNull(req.getHeader(name), name);
+      }
+      assertIsLoopback(req.getHeader("X-Forwarded-For"));
+      assertEquals("kept", req.getHeader("X-Custom"));
+    });
+  }
+
+  @Test
+  public void testXForwardedPortDefaultsToTheSchemePort(VertxTestContext ctx) {
+    // Like Traefik: no port in the request authority means the default port of the scheme
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+      );
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.authority(HostAndPort.authority("www.example.com"));
+    }, req -> {
+      assertEquals("www.example.com", req.getHeader("X-Forwarded-Host"));
+      assertEquals("80", req.getHeader("X-Forwarded-Port"));
+    });
+  }
+
+  @Test
+  public void testForwardedHeadersDisabledLeavesIncomingHeadersUntouched(VertxTestContext ctx) {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions().setEnabled(false));
+
+    runForwardedHeadersTest(ctx, options, null, req -> {
+      req.putHeader("X-Forwarded-For", "10.0.0.1");
+    }, req -> {
+      assertEquals("10.0.0.1", req.getHeader("X-Forwarded-For"));
+    });
+  }
+
+  @Test
+  public void testInvalidTrustedProxyFailsWhenTheProxyIsCreated() {
+    ProxyOptions options = new ProxyOptions()
+      .setForwardedHeadersOptions(new ForwardedHeadersOptions()
+        .setEnabled(true)
+        .setTrustedProxies(List.of("my-load-balancer.internal")));
+
+    HttpClient httpClient = vertx.createHttpClient();
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+      () -> HttpProxy.reverseProxy(options, httpClient));
+    assertTrue(e.getMessage().contains("my-load-balancer.internal"), e.getMessage());
+  }
+
+  @Test
+  public void testTrustedProxiesJsonRoundTrip() {
+    ForwardedHeadersOptions options = new ForwardedHeadersOptions()
+      .setTrustedProxies(List.of("10.0.0.0/8", "::1"));
+    ForwardedHeadersOptions copy = new ForwardedHeadersOptions(options.toJson());
+    assertEquals(List.of("10.0.0.0/8", "::1"), copy.getTrustedProxies());
+    assertEquals(List.of("10.0.0.0/8", "::1"), new ForwardedHeadersOptions(options).getTrustedProxies());
+    assertTrue(new ForwardedHeadersOptions().getTrustedProxies().isEmpty());
+  }
+
+  private static void assertIsLoopback(String value) {
+    assertNotNull(value);
+    assertTrue(value.equals("127.0.0.1") || value.equals("0:0:0:0:0:0:0:1") || value.equals("::1"), value);
   }
 
   private void runForwardedHeadersTest(VertxTestContext ctx, ProxyOptions options, HttpServerOptions serverOpts, Consumer<HttpClientRequest> requestCustomizer, Handler<HttpServerRequest> backendHandler) {
