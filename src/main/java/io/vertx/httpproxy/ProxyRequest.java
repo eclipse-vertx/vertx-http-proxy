@@ -159,6 +159,10 @@ public interface ProxyRequest {
    *
    * <p> The returned future will be completed with the proxy response returned by the <i><b>origin</b></i>.
    *
+   * <p> The interim responses the <i><b>origin</b></i> sends before its response are forwarded to the
+   * <i><b>user agent</b></i>, the {@link HttpClientRequest#interimResponseHandler interim response handler} of the
+   * {@code request} is set to that effect.
+   *
    * @param request the request connected to the <i><b>origin</b></i> server
    */
   Future<ProxyResponse> send(HttpClientRequest request);
