@@ -130,6 +130,40 @@ When a proxy chain exists, the proxy appends the client IP to preserve the chain
 IMPORTANT: The `X-Forwarded-*` and `Forwarded` headers can be used by origin servers to determine the actual client IP, protocol, and host when behind a reverse proxy.
 This is useful for generating proper URLs, security decisions, and logging.
 
+=== Interim responses
+
+An origin server can send interim responses before its response, that is responses with a `1xx` status code such as
+`100 Continue`, `102 Processing` or `103 Early Hints`.
+
+The proxy forwards them to the user agent as they arrive, before the response and in the order the origin server
+sent them. There is nothing to configure.
+
+The end-to-end headers of an interim response are forwarded, its hop-by-hop headers are ignored. Interceptors are not
+involved: they only intercept the request and the response.
+
+Interim responses are not forwarded
+
+* to an HTTP/1.0 user agent, since HTTP/1.0 does not define them
+* during a WebSocket handshake
+
+NOTE: The proxy sets the {@link io.vertx.core.http.HttpClientRequest#interimResponseHandler interim response handler}
+of the request to the origin server. A handler set by your own origin request provider is replaced, this
+also applies to the continue and early hints handlers.
+
+==== Expect: 100-continue
+
+A user agent can send a request with the `Expect: 100-continue` header and wait for a `100 Continue` interim response
+before sending the request body.
+
+The proxy does not respond to the expectation: it forwards the `Expect` header along with the request head to the origin
+server and the origin server decides. When the origin server responds with `100 Continue`, the interim response is
+forwarded to the user agent, which sends the body and the proxy forwards it to the origin server. When the origin
+server responds with a final response instead, e.g. `417 Expectation Failed`, that response is forwarded.
+
+CAUTION: The HTTP server handling the user agent requests should not be configured with
+{@link io.vertx.core.http.HttpServerOptions#setHandle100ContinueAutomatically}, otherwise the server responds
+`100 Continue` on its own before the origin server had a chance to decide.
+
 === WebSockets
 
 The proxy supports WebSocket by default.

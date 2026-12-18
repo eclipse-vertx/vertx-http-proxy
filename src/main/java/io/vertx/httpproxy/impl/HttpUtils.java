@@ -38,6 +38,18 @@ class HttpUtils {
     return HOP_BY_HOP_HEADERS.contains(name);
   }
 
+  /**
+   * @return whether the {@code headers} carry the {@code 100-continue} expectation
+   */
+  static boolean expectsContinue(MultiMap headers) {
+    for (String value : headers.getAll(EXPECT)) {
+      if (value.trim().equalsIgnoreCase("100-continue")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static Boolean isChunked(MultiMap headers) {
     List<String> te = headers.getAll("transfer-encoding");
     if (te != null) {

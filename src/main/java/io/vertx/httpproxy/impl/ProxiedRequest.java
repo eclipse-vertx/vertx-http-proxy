@@ -213,6 +213,8 @@ public class ProxiedRequest implements ProxyRequest {
       addForwardedHeaders(request);
     }
 
+    request.interimResponseHandler(this::handleInterimResponse);
+
     if (body == null) {
       if (proxiedRequest.headers().contains(CONTENT_LENGTH)) {
         request.putHeader(CONTENT_LENGTH, "0");
@@ -226,6 +228,12 @@ public class ProxiedRequest implements ProxyRequest {
         boolean isChunked = HttpUtils.isNotHttp1x(proxiedRequest)
           || Boolean.TRUE == HttpUtils.isChunked(proxiedRequest.headers());
         request.setChunked(isChunked);
+      }
+
+      if (HttpUtils.expectsContinue(request.headers())) {
+        // The head of the request is otherwise written along with the body, which the user agent does not send
+        // until the origin server responds to the expectation
+        request.writeHead();
       }
 
       Pipe<Buffer> pipe = body.stream().pipe();
@@ -242,6 +250,33 @@ public class ProxiedRequest implements ProxyRequest {
       r.pause(); // Pause it
       return new ProxiedResponse(this, proxiedRequest.response(), r);
     });
+  }
+
+  /**
+   * Forward an interim response (1xx other than 101) of the origin server to the user agent.
+   */
+  private void handleInterimResponse(HttpResponseHead interim) {
+    if (version == HttpVersion.HTTP_1_0) {
+      // An HTTP/1.0 user agent does not understand interim responses (RFC 9110 §15.2)
+      return;
+    }
+    HttpServerResponse response = proxiedRequest.response();
+    if (response.headWritten() || response.ended() || response.closed()) {
+      // Too late, e.g. the user agent is gone
+      return;
+    }
+    MultiMap headers = HttpHeaders.headers();
+    for (Map.Entry<String, String> header : interim.headers()) {
+      String name = header.getKey();
+      if (!HttpUtils.isHopByHopHeader(name) && !name.equalsIgnoreCase(CONTENT_LENGTH.toString())) {
+        headers.add(name, header.getValue());
+      }
+    }
+    try {
+      response.writeInterimResponse(interim.statusCode(), headers);
+    } catch (IllegalStateException ignore) {
+      // The response head has been written in the meantime
+    }
   }
 
   private void addForwardedHeaders(HttpClientRequest request) {
