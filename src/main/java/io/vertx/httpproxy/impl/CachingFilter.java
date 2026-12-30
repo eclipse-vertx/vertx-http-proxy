@@ -143,7 +143,7 @@ class CachingFilter implements ProxyInterceptor {
   }
 
   public void fillResponseFromResource(ProxyResponse proxyResponse, Resource resource) {
-    proxyResponse.setStatusCode(200);
+    proxyResponse.setStatusCode(resource.getStatusCode());
     proxyResponse.setStatusMessage(resource.getStatusMessage());
     proxyResponse.headers().addAll(resource.getHeaders());
     proxyResponse.setBody(Body.body(resource.getContent()));

@@ -101,6 +101,40 @@ public class CacheFreshnessTest extends CacheTestBase {
   }
 
   @Test
+  public void testPublicStatusCode(VertxTestContext ctx) throws Exception {
+    SocketAddress backend = startHttpBackend(8081, req -> {
+      hits.incrementAndGet();
+      setCacheControl(req.response().headers(), System.currentTimeMillis(), 5);
+      req.response()
+          .setStatusCode(206)
+          .putHeader(HttpHeaders.DATE, ParseUtils.formatHttpDate(Instant.now()))
+          .putHeader(HttpHeaders.CONTENT_RANGE, "bytes 0-6/100")
+          .end("content");
+    });
+    startProxy(backend);
+    Checkpoint latch = ctx.checkpoint();
+    client.request(HttpMethod.GET, 8080, "localhost", "/")
+        .compose(req1 -> req1.send().compose(resp1 -> {
+          assertEquals(206, resp1.statusCode());
+          return resp1.body();
+        })).onComplete(ctx.succeeding(body1 -> {
+      vertx.setTimer(500, id -> {
+        client.request(HttpMethod.GET, 8080, "localhost", "/")
+            .compose(req2 -> req2.send().compose(resp2 -> {
+              assertEquals(206, resp2.statusCode());
+              assertEquals("Partial Content", resp2.statusMessage());
+              assertEquals("bytes 0-6/100", resp2.getHeader(HttpHeaders.CONTENT_RANGE));
+              assertEquals(1, hits.get());
+              return resp2.body();
+            })).onComplete(ctx.succeeding(body2 -> {
+          assertEquals("content", body2.toString());
+          latch.flag();
+        }));
+      });
+    }));
+  }
+
+  @Test
   public void testPublicExpiration(VertxTestContext ctx) throws Exception {
     Checkpoint latch = ctx.checkpoint();
     testPublic(ctx, responseHeaders -> {
